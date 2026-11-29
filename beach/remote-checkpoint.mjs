@@ -21,7 +21,19 @@ function validRecord(record, romId) {
   }
   return record.training;
 }
+const transferTotals = new Map();
+let lastTransferReport = Date.now();
+function trackTransfer(name, sent, received) {
+  const row=transferTotals.get(name)||{calls:0,sent:0,received:0};
+  row.calls++;row.sent+=sent;row.received+=received;
+  transferTotals.set(name,row);
+  if(Date.now()-lastTransferReport>=3600000) {
+    console.log("Remote RPC hourly transfer estimates (bytes):",JSON.stringify(Object.fromEntries(transferTotals)));
+    transferTotals.clear();lastTransferReport=Date.now();
+  }
+}
 async function rpc(name, body) {
+  const payload=JSON.stringify({ p_token: token, ...body });
   const response = await fetch(new URL(name, root), {
     method: "POST",
     headers: {
@@ -29,11 +41,13 @@ async function rpc(name, body) {
       "Content-Type": "application/json",
       Accept: "application/json",
     },
-    body: JSON.stringify({ p_token: token, ...body }),
+    body: payload,
     signal: AbortSignal.timeout(12000),
   });
   if (!response.ok) throw new Error(`Remote checkpoint ${name} failed (HTTP ${response.status})`);
-  return response.json();
+  const result=await response.text();
+  trackTransfer(name,Buffer.byteLength(payload),Buffer.byteLength(result));
+  return JSON.parse(result);
 }
 export function remoteConfigured() { return Boolean(root); }
 export async function restoreRemote(romId) {
