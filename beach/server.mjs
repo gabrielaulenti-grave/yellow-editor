@@ -71,6 +71,10 @@ let errorMessage;
 let lastFrame = 0;
 let realtimeDeadline = 0;
 let lastEvent;
+let lastArchiveRefresh=0;
+const REMOTE_SAVE_MS=180000;
+const ARCHIVE_REFRESH_MS=600000;
+let streamedBytes=0, streamedEvents=0, lastStreamReport=Date.now();
 let stopping = false;
 
 function viewerHeaders(req) {
@@ -258,7 +262,15 @@ const server = createServer((req, res) => {
 
 function broadcast(event) {
   for (const res of clients.keys()) {
-    if (res.writableLength < 65536) res.write(event);
+    if (res.writableLength < 65536) {
+      res.write(event);
+      streamedBytes+=Buffer.byteLength(event);
+      streamedEvents++;
+    }
+  }
+  if(Date.now()-lastStreamReport>=3600000) {
+    console.log("Live SSE hourly estimated bytes:",streamedBytes,"events:",streamedEvents);
+    streamedBytes=0;streamedEvents=0;lastStreamReport=Date.now();
   }
 }
 
@@ -413,7 +425,7 @@ try {
       await saveTraining(checkpoint, emulator.id, value);
       if (!remoteConfigured()) return;
       const mustArchive = value.pendingGenerations?.length > 0;
-      if (!mustArchive && !context.milestone && lastRemoteSave !== 0 && Date.now() - lastRemoteSave < 45000) return;
+      if (!mustArchive && !context.milestone && lastRemoteSave !== 0 && Date.now() - lastRemoteSave < REMOTE_SAVE_MS) return;
       try {
         // Save the pending generation queue before attempting archival so
         // transient database failure never silently loses completed runs.
@@ -424,7 +436,10 @@ try {
             await saveGeneration(emulator.id, entry);
             value.pendingGenerations.shift();
           }
-          archivedGenerations.splice(0, archivedGenerations.length, ...await listGenerations());
+          if(Date.now()-lastArchiveRefresh>=ARCHIVE_REFRESH_MS) {
+            archivedGenerations.splice(0, archivedGenerations.length, ...await listGenerations());
+            lastArchiveRefresh=Date.now();
+          }
           await saveRemote(emulator.id, value);
           await saveTraining(checkpoint, emulator.id, value);
           console.log(`Archived generation: ${value.generation - 1}`);
@@ -434,7 +449,7 @@ try {
       }
     },
     saveClip: saveClips,
-    wantsFrame: () => clients.size > 0 && performance.now() - lastFrame >= 1000 / 24,
+    wantsFrame: () => clients.size > 0 && performance.now() - lastFrame >= 1000 / 10,
     publish(pixels, state) {
       lastFrame = performance.now();
       const frame = encode(pixels);
