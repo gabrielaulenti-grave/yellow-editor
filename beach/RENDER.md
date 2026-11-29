@@ -226,3 +226,33 @@ The network topology (419 weights), original game ROM, saved champion/candidate/
 **Promotion:** evaluate the challenger and unchanged incumbent using their existing 4 discovery + 4 held-out evaluation runs each. Promote only when equal trial counts are present, the challenger has at least the incumbent's number of finished courses, and its mean actual earned score is **strictly greater**. Equal scores retain the incumbent. No arbitrary 125-point margin or separate trick, speed, HP, wipeout, or shaping bonuses influence this decision. Slow/high-trick policies are eligible to win based on score alone. The completion guard preserves the preference for reliable finishes when score differences are driven by occasional failures.
 
 The viewer reports the actual average score difference and finish counts for v3 selection, retaining the historical v2 fitness label for older stored decisions. Mid-generation deployment can lead to a duel nominated under older v2 criteria, but its final promotion decision uses the same score-first v3 test. This is not a claim of matched random courses: ROM RNG may advance differently under policies that take different amounts of time; eight-run comparisons remain noisy and should be evaluated over multiple generations.
+
+
+## Free-tier bandwidth controls (2026-11)
+
+The trainer now retains per-run local checkpoint writes and durable remote generation
+archival. Ordinary remote checkpoint uploads are throttled to once per three minutes;
+extraordinary milestones still bypass this interval, and pending generation archives
+are never delayed. Each pending generation is persisted remotely before archival,
+then the queue is cleared and a second remote checkpoint is saved, preserving
+recovery safety across interrupted archives. On ephemeral Render disks, an
+unexpected instance loss can therefore lose up to approximately three minutes
+of unarchived run progress; the last remote checkpoint and archived generations
+remain durable. This is a conscious bandwidth/recovery tradeoff, not zero-loss
+persistence.
+
+The generation index is refreshed no more than once every ten minutes during
+archival. The current generation and live scores still come from the in-memory
+training state; the archive index may lag until the next refresh or restart.
+Live spectator frames are capped at 10 FPS instead of 24 FPS, and frames are
+only generated when a spectator is connected. Server logs now print estimated
+outgoing SSE bytes and per-Supabase-RPC request/response byte totals hourly,
+without logging checkpoint bodies or credentials. These application-level
+counts do not necessarily match Render's billed network metrics; use Render's
+bandwidth graph to verify actual savings over multiple days.
+
+Checkpoint payloads remain JSON: changing their wire format requires a matching
+Supabase RPC/database migration and compatible restore path. Do not label this
+change as compressed checkpoint storage or claim a guaranteed 5 GB monthly
+budget until measured. Video evidence and the score-first champion rules are
+unchanged.
