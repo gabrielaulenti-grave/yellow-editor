@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { openBeach, memoryFields } from "./emulator.mjs";
@@ -84,6 +84,44 @@ function viewerHeaders(req) {
   return { Vary: "Origin", ...(origin && { "Access-Control-Allow-Origin": origin }) };
 }
 
+
+let replayBusy=false;
+const replayPage = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Champion replay</title><style>body{background:#161a22;color:#eee;font:16px system-ui;max-width:650px;margin:24px auto;padding:12px}canvas{width:100%;max-width:480px;image-rendering:pixelated}button,select,input{margin:8px}input{width:90%}</style><a href="/" style="color:#9cf">Live trainer</a><h1>Champion replay</h1><p id="status">Load latest recorded champion</p><button id="load">Load champion</button><br><canvas id="screen" width="160" height="144"></canvas><br><button id="play">Play / pause</button><button id="restart">Restart</button><button id="step">Step</button><select id="speed"><option>.25</option><option>.5</option><option selected>1</option><option>2</option><option>4</option></select><input id="seek" type="range" min="0" max="0" value="0"><script>
+const el=id=>document.getElementById(id);let frames=[],i=0,timer=null,epoch=0;
+function stop(){clearInterval(timer);timer=null}
+async function draw(){const n=++epoch;const f=frames[i];if(!f)return;el('seek').value=i;const bytes=Uint8Array.from(atob(f),c=>c.charCodeAt(0));const raw=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();if(n===epoch)el('screen').getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(raw),160,144),0,0)}
+el('load').onclick=async()=>{stop();el('load').disabled=true;el('status').textContent='Reconstructing and verifying champion…';try{const r=await fetch('/api/replay/latest');if(!r.ok)throw Error(await r.text());const d=await r.json();frames=d.frames;i=0;el('seek').max=frames.length-1;el('status').textContent='Verified score: '+d.score+' | Generation '+d.generation+' | '+d.frameCount+' emulator frames';await draw()}catch(e){el('status').textContent=e.message}finally{el('load').disabled=false}};
+el('play').onclick=()=>{if(timer){stop();return}if(!frames.length)return;timer=setInterval(()=>{if(i>=frames.length-1){stop();return}i++;draw()},1000/59.7275*5/Number(el('speed').value))};el('restart').onclick=()=>{stop();i=0;draw()};el('step').onclick=()=>{stop();i=Math.min(i+1,frames.length-1);draw()};el('seek').oninput=()=>{stop();i=Number(el('seek').value);draw()};el('speed').onchange=()=>{if(timer){stop();el('play').click()}};
+</script>`;
+async function latestReplay(){
+  const candidates=(currentTraining?.generationRuns||[]).filter(r=>r.replay).map(r=>({...r,generation:currentTraining.generation}));
+  for(const row of archivedGenerations.slice(0,12)){
+    const snapshot=await readGeneration(row.generation);
+    for(const r of snapshot?.runs||[])if(r.replay)candidates.push({...r,generation:row.generation});
+    if(candidates.length)break;
+  }
+  return candidates.sort((a,b)=>b.score-a.score)[0];
+}
+async function reconstructReplay(record){
+  const r=record.replay;
+  if(r.format!=="binjgb-savestate-inputs-v1"||r.romBuildId!==emulator.buildId||!Number.isSafeInteger(r.frames)||r.frames<1||r.frames>10000)throw Error("Incompatible replay");
+  const state=inflateSync(Buffer.from(r.snapshot,"base64"),{maxOutputLength:1048576});
+  const inputs=Buffer.from(r.actions,"base64");
+  const sha=b=>createHash("sha256").update(b).digest("hex");
+  if(inputs.length!==Math.ceil(r.frames/4)||sha(state)!==r.snapshotSha256||sha(inputs)!==r.inputSha256)throw Error("Replay integrity mismatch");
+  const player=await openBeach(resolve(env.BEACH_EMULATOR||pathFromHere("./.build/beach-emulator")),romPath,symbolsPath);
+  try{
+    await player.restore(state);const frames=[];let result;
+    for(let i=0;i<r.frames;i++){
+      const capture=i%5===0||i===r.frames-1;
+      result=await player.step((inputs[i>>2]>>((i&3)*2))&3,capture);
+      if(capture)frames.push(encode(result.pixels));
+    }
+    if(result.state.score!==record.score||![10,11].includes(result.state.routine))throw Error("Replay diverged");
+    return {score:record.score,generation:record.generation,frameCount:r.frames,frames};
+  }finally{player.close()}
+}
+
 const server = createServer((req, res) => {
   let url;
   try {
@@ -94,6 +132,18 @@ const server = createServer((req, res) => {
   }
   if (req.method !== "GET") {
     res.writeHead(405, { Allow: "GET" }).end();
+    return;
+  }
+  if(url.pathname==="/replay")return res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}).end(replayPage);
+  if(url.pathname==="/api/replay/latest"){
+    if(replayBusy)return res.writeHead(429).end("Replay already being reconstructed");
+    replayBusy=true;
+    void (async()=>{try{
+      const record=await latestReplay();
+      if(!record)return res.writeHead(404).end("No champion replay found yet");
+      const replay=await reconstructReplay(record);
+      res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(JSON.stringify(replay));
+    }catch(error){console.error("Replay failed:",error.message);res.writeHead(503).end("Replay verification failed");}finally{replayBusy=false}})();
     return;
   }
   if (url.pathname === "/api/live") {
