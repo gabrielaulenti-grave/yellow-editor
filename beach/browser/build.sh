@@ -13,11 +13,18 @@ unsigned beach_read_u8(Emulator* emulator, unsigned address) {
   if (!emulator || address > 0xffff) return 0;
   return read_u8_raw(emulator, (Address)address);
 }
+unsigned beach_restore(Emulator* emulator, unsigned char* data, unsigned size) {
+  FileData snapshot = {0};
+  snapshot.data = data;
+  snapshot.size = size;
+  return emulator && SUCCESS(emulator_read_state(emulator, &snapshot));
+}
+unsigned beach_state_size(void) { return sizeof(EmulatorState); }
 EOF
 # The upstream exported function list does not include allocator entry points.
 # Yellow Editor's prebuilt WASM did, but our custom build must explicitly export
 # them for the page to copy the user's ROM into emulated cartridge memory.
-sed -i 's/"_set_joyp_up"/"_malloc", "_free", "_beach_read_u8", "_set_joyp_up"/' "$ROOT/src/emscripten/exported.json"
+sed -i 's/"_set_joyp_up"/"_malloc", "_free", "_beach_read_u8", "_beach_restore", "_beach_state_size", "_set_joyp_up"/' "$ROOT/src/emscripten/exported.json"
 emcmake cmake -S "$ROOT" -B "$ROOT/out/play" -DWASM=ON -DWERROR=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build "$ROOT/out/play" --parallel 2
 mkdir -p /build/beach-browser
@@ -26,7 +33,7 @@ cp "$ROOT/LICENSE" /build/beach-browser/LICENSE.binjgb
 test -s /build/beach-browser/binjgb.js
 test -s /build/beach-browser/binjgb.wasm
 # Assert the exact API the player needs exists in the distributed JS module.
-for entry in _malloc _free _beach_read_u8 _emulator_new_simple _get_frame_buffer_ptr; do
+for entry in _malloc _free _beach_read_u8 _beach_restore _beach_state_size _emulator_new_simple _get_frame_buffer_ptr; do
   grep -q "Module\\[\\\"$entry\\\"\\]" /build/beach-browser/binjgb.js || {
     echo "Browser emulator is missing export: $entry" >&2; exit 1;
   }
