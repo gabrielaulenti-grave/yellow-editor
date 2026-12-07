@@ -44,6 +44,7 @@ int main(int argc, char** argv) {
       FileData snapshot = {0};
       emulator_init_state_file_data(&snapshot);
       if (!SUCCESS(emulator_write_state(emulator, &snapshot)) ||
+          fwrite(&(unsigned){(unsigned)snapshot.size}, 1, 4, stdout) != 4 ||
           fwrite(snapshot.data, 1, snapshot.size, stdout) != snapshot.size ||
           fflush(stdout) != 0) { free(snapshot.data); break; }
       free(snapshot.data);
@@ -52,7 +53,10 @@ int main(int argc, char** argv) {
     if (command == 9) {
       FileData snapshot = {0};
       emulator_init_state_file_data(&snapshot);
-      if (fread(snapshot.data, 1, snapshot.size, stdin) != snapshot.size ||
+      unsigned supplied_size = 0;
+      if (fread(&supplied_size, 1, 4, stdin) != 4 ||
+          supplied_size != snapshot.size ||
+          fread(snapshot.data, 1, snapshot.size, stdin) != snapshot.size ||
           !SUCCESS(emulator_read_state(emulator, &snapshot))) {
         free(snapshot.data); break;
       }
