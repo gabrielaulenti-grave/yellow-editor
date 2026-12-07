@@ -69,30 +69,29 @@ export async function openBeach(executable, romPath, symPath) {
   child.once("exit", (code, signal) => fail(new Error(`Emulator exited (${code ?? signal}).`)));
   child.stdin.on("error", fail);
   child.stdout.on("data", (bytes) => {
-    if (!request || bytes.length > request.buffer.length - request.offset) {
-      fail(new Error("Unexpected emulator response."));
-      return;
+    let offset=0;
+    while(offset<bytes.length) {
+      if(!request) { fail(new Error("Unexpected emulator response.")); return; }
+      const count=Math.min(bytes.length-offset,request.buffer.length-request.offset);
+      bytes.copy(request.buffer,request.offset,offset,offset+count);
+      request.offset+=count;offset+=count;
+      if(request.offset!==request.buffer.length) continue;
+      if(request.kind==="snapshot-length") {
+        const length=request.buffer.readUInt32LE(0);
+        if(length<1024||length>1048576) { fail(new Error("Invalid snapshot length.")); return; }
+        request.kind="snapshot";request.buffer=Buffer.alloc(length);request.offset=0;
+        continue;
+      }
+      const {buffer,resolve,timer,kind}=request;
+      request=undefined;
+      clearTimeout(timer);
+      if(kind==="snapshot") { resolve(Buffer.from(buffer)); continue; }
+      if(kind==="restore") {
+        if(buffer[0]!==0x79) { fail(new Error("Snapshot restore failed.")); return; }
+        resolve();continue;
+      }
+      resolve({state:decode(buffer),pixels:buffer.length>addresses.length+sampleBytes?buffer.subarray(addresses.length+sampleBytes):null});
     }
-    bytes.copy(request.buffer, request.offset);
-    request.offset += bytes.length;
-    if (request.offset !== request.buffer.length) return;
-    if (request.kind === "snapshot-length") {
-      const length = request.buffer.readUInt32LE(0);
-      if (length < 1024 || length > 1048576) { fail(new Error("Invalid snapshot length.")); return; }
-      request.kind = "snapshot";
-      request.buffer = Buffer.alloc(length);
-      request.offset = 0;
-      return;
-    }
-    const { buffer, resolve, timer, kind } = request;
-    request = undefined;
-    clearTimeout(timer);
-    if (kind === "snapshot") { resolve(Buffer.from(buffer)); return; }
-    if (kind === "restore") {
-      if (buffer[0] !== 0x79) { fail(new Error("Snapshot restore failed.")); return; }
-      resolve(); return;
-    }
-    resolve({ state: decode(buffer), pixels: buffer.length > addresses.length + sampleBytes ? buffer.subarray(addresses.length + sampleBytes) : null });
   });
   await once(child, "spawn");
 
