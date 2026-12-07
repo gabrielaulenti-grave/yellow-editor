@@ -168,7 +168,7 @@ export async function train(emulator, training, options) {
           }
           recordRound(training, lastRound);
           // Preserve the model before encoding/uploading a potentially long recording.
-          await options.checkpoint(training, { milestone: lastRound.observed500 > 0 || isMaxout });
+          await options.checkpoint(training, { milestone: isNewRecord || lastRound.observed500 > 0 || isMaxout });
           if (clipFrames) {
             const start = Math.max(0, clipFrames - clipSize);
             const frames = Array.from({ length: Math.min(clipFrames, clipSize) }, (_, i) => clip[(start + i) % clipSize]);
