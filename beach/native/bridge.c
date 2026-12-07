@@ -40,6 +40,28 @@ int main(int argc, char** argv) {
   Ticks target = emulator_get_ticks(emulator);
   int command;
   while ((command = getchar()) != EOF) {
+    if (command == 8) {
+      FileData snapshot = {0};
+      emulator_init_state_file_data(&snapshot);
+      if (!SUCCESS(emulator_write_state(emulator, &snapshot)) ||
+          fwrite(snapshot.data, 1, snapshot.size, stdout) != snapshot.size ||
+          fflush(stdout) != 0) { free(snapshot.data); break; }
+      free(snapshot.data);
+      continue;
+    }
+    if (command == 9) {
+      FileData snapshot = {0};
+      emulator_init_state_file_data(&snapshot);
+      if (fread(snapshot.data, 1, snapshot.size, stdin) != snapshot.size ||
+          !SUCCESS(emulator_read_state(emulator, &snapshot))) {
+        free(snapshot.data); break;
+      }
+      free(snapshot.data);
+      target = emulator_get_ticks(emulator);
+      if (putchar(0x79) == EOF || fflush(stdout) != 0) break;
+      continue;
+    }
+    if (command > 7) break;
     memset(&buttons, 0, sizeof(buttons));
     buttons.left = (command & 3) == 1;
     buttons.right = (command & 3) == 2;
