@@ -256,3 +256,33 @@ Supabase RPC/database migration and compatible restore path. Do not label this
 change as compressed checkpoint storage or claim a guaranteed 5 GB monthly
 budget until measured. Video evidence and the score-first champion rules are
 unchanged.
+
+## Deterministic record replays (experimental)
+
+The pinned native binjgb bridge now accepts private pipe commands 8 (capture a
+complete binjgb save state) and 9 (restore a length-checked save state). Neither
+command exposes ROM bytes through the HTTP server. The replay experiment runs
+in the Docker build against the privately compiled ROM: it captures a state
+after frame 900, restores into an independent emulator, and compares the next
+900 frames of packed input playback at five frame/state checkpoints. The
+experiment also verifies deflate/inflate of the save state and two-bit input
+packing. Build failure blocks deployment.
+
+The trainer captures a snapshot at the first active frame of each run and
+records the actual host input sent on every subsequent frame. For a new
+finished-course game-score record only, it attaches a `replay` object to the
+run telemetry before the normal checkpoint and generation archive. This uses
+the existing authenticated Supabase generation archival path; the snapshot
+is zlib-compressed/base64, and actions are packed at four 2-bit inputs per
+byte. SHA-256 hashes and the exact ROM build fingerprint are included.
+The replay can be retrieved as part of the existing generation-detail JSON,
+once the generation has been archived. It is marked `verified:false` until
+the *specific recorded run* has been independently replayed. The Docker
+experiment validates the mechanism, not every archived run.
+
+Old video records are preserved and the video pipeline remains enabled.
+Historic runs without starting snapshots cannot be converted into replay
+files retroactively. The public spectator page does not yet support native
+savestate playback: its browser emulator needs a compatible, validated
+restore API and a dedicated replay UI. Never claim a run is independently
+verified or viewable in-browser until those steps are implemented and tested.
