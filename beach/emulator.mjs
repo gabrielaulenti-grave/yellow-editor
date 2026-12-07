@@ -76,9 +76,22 @@ export async function openBeach(executable, romPath, symPath) {
     bytes.copy(request.buffer, request.offset);
     request.offset += bytes.length;
     if (request.offset !== request.buffer.length) return;
-    const { buffer, resolve, timer } = request;
+    if (request.kind === "snapshot-length") {
+      const length = request.buffer.readUInt32LE(0);
+      if (length < 1024 || length > 1048576) { fail(new Error("Invalid snapshot length.")); return; }
+      request.kind = "snapshot";
+      request.buffer = Buffer.alloc(length);
+      request.offset = 0;
+      return;
+    }
+    const { buffer, resolve, timer, kind } = request;
     request = undefined;
     clearTimeout(timer);
+    if (kind === "snapshot") { resolve(Buffer.from(buffer)); return; }
+    if (kind === "restore") {
+      if (buffer[0] !== 0x79) { fail(new Error("Snapshot restore failed.")); return; }
+      resolve(); return;
+    }
     resolve({ state: decode(buffer), pixels: buffer.length > addresses.length + sampleBytes ? buffer.subarray(addresses.length + sampleBytes) : null });
   });
   await once(child, "spawn");
@@ -89,6 +102,27 @@ export async function openBeach(executable, romPath, symPath) {
     // as a new learner; still retain the real build hash for troubleshooting.
     id: "42062167b11f9c923d935c796a07a50932698a2c6a08a379f8e10ffffe501324",
     buildId: createHash("sha256").update(rom).update(source).digest("hex"),
+    snapshot() {
+      if (failure) return Promise.reject(failure);
+      if (request) return Promise.reject(new Error("Emulator request already in flight."));
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => fail(new Error("Emulator snapshot timed out.")), 5000);
+        request = { kind:"snapshot-length", resolve, reject, timer, buffer:Buffer.alloc(4), offset:0 };
+        child.stdin.write(Buffer.from([8]));
+      });
+    },
+    restore(snapshot) {
+      if (failure) return Promise.reject(failure);
+      if (request) return Promise.reject(new Error("Emulator request already in flight."));
+      if (!Buffer.isBuffer(snapshot) || snapshot.length < 1024 || snapshot.length > 1048576)
+        return Promise.reject(new Error("Invalid snapshot buffer."));
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => fail(new Error("Emulator restore timed out.")), 5000);
+        request = { kind:"restore", resolve, reject, timer, buffer:Buffer.alloc(1), offset:0 };
+        const length=Buffer.alloc(4); length.writeUInt32LE(snapshot.length);
+        child.stdin.write(Buffer.concat([Buffer.from([9]),length,snapshot]));
+      });
+    },
     step(action, pixels = false) {
       if (failure) return Promise.reject(failure);
       if (request) return Promise.reject(new Error("Emulator step already in flight."));
