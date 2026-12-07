@@ -12,9 +12,12 @@ const b=await openBeach(binary,rom,sym);
 try {
  assert.equal(a.buildId,b.buildId);
  const inputs=[];
+ let midState;
+ const midFrame=900;
  const checkpoints=[];
  // A fixed, nontrivial command sequence exercises the complete input pipe.
  for(let i=0;i<1800;i++) {
+   if(i===midFrame) midState=await a.snapshot();
    const action=i%137<15?1:i%137<32?2:i%137===100?3:0;
    inputs.push(action);
    const frame=await a.step(action,i%180===0);
@@ -23,16 +26,17 @@ try {
      pixels:createHash("sha256").update(frame.pixels).digest("hex"),
    });
  }
+ await b.restore(midState);
  let n=0;
- for(let i=0;i<inputs.length;i++) {
+ for(let i=midFrame;i<inputs.length;i++) {
    const frame=await b.step(inputs[i],i%180===0);
    if(i%180!==0) continue;
-   const expected=checkpoints[n++];
+   const expected=checkpoints[i/180];
    assert.deepEqual(frame.state,expected.state,`Replay diverged at frame ${i}`);
    assert.equal(createHash("sha256").update(frame.pixels).digest("hex"),expected.pixels,
      `Replay pixels diverged at frame ${i}`);
  }
  console.log(JSON.stringify({result:"pass",romBuildId:a.buildId,frames:inputs.length,
-   checkpoints:checkpoints.length,packedInputsBytes:Math.ceil(inputs.length/4),
-   limitation:"power-on replay only; no mid-course emulator state capture"}));
+   checkpoints:checkpoints.length-midFrame/180,snapshotBytes:midState.length,packedInputsBytes:Math.ceil(inputs.length/4),
+   limitation:"mid-course state replay verified within same pinned native build"}));
 } finally {a.close();b.close();}
