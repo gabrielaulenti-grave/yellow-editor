@@ -3,6 +3,7 @@
 // This proves boot-to-frame input replay, not mid-course savestate restoration.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { deflateSync, inflateSync } from "node:zlib";
 import { openBeach } from "./emulator.mjs";
 
 const [binary,rom,sym]=process.argv.slice(2);
@@ -26,10 +27,17 @@ try {
      pixels:createHash("sha256").update(frame.pixels).digest("hex"),
    });
  }
- await b.restore(midState);
+ const compressed=deflateSync(midState,{level:6});
+ assert.deepEqual(inflateSync(compressed),midState);
+ const suffix=inputs.slice(midFrame);
+ const packed=Buffer.alloc(Math.ceil(suffix.length/4));
+ for(let i=0;i<suffix.length;i++) packed[i>>2]|=suffix[i]<<((i&3)*2);
+ const decoded=Array.from({length:suffix.length},(_,i)=>(packed[i>>2]>>((i&3)*2))&3);
+ assert.deepEqual(decoded,suffix);
+ await b.restore(inflateSync(compressed));
  let n=0;
  for(let i=midFrame;i<inputs.length;i++) {
-   const frame=await b.step(inputs[i],i%180===0);
+   const frame=await b.step(decoded[i-midFrame],i%180===0);
    if(i%180!==0) continue;
    const expected=checkpoints[i/180];
    assert.deepEqual(frame.state,expected.state,`Replay diverged at frame ${i}`);
@@ -37,6 +45,6 @@ try {
      `Replay pixels diverged at frame ${i}`);
  }
  console.log(JSON.stringify({result:"pass",romBuildId:a.buildId,frames:inputs.length,
-   checkpoints:checkpoints.length-midFrame/180,snapshotBytes:midState.length,packedInputsBytes:Math.ceil(inputs.length/4),
+   checkpoints:checkpoints.length-midFrame/180,snapshotBytes:midState.length,compressedSnapshotBytes:compressed.length,packedInputsBytes:Math.ceil(inputs.length/4),
    limitation:"mid-course state replay verified within same pinned native build"}));
 } finally {a.close();b.close();}
