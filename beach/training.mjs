@@ -1,5 +1,6 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { deflateSync } from "node:zlib";
+import { createHash } from "node:crypto";
 import { decide, newTraining, recordRound, trainingStats } from "./learner.mjs";
 import { actionNames } from "./emulator.mjs";
 import { predictLanding } from "./landing-predictor.mjs";
@@ -44,6 +45,8 @@ export async function train(emulator, training, options) {
   let runTelemetry;
   let actionTrace = [];
   let observedFrame = 0;
+  let replayStart = null;
+  let replayActions = [];
   while (!options.signal.aborted) {
     const active = state?.routine === 1 && attempt?.finished === undefined;
     const observation = active && {
@@ -75,6 +78,7 @@ export async function train(emulator, training, options) {
     lastY = state?.y ?? 0;
     const capture = active && frame % captureEvery === 0;
     const live = options.wantsFrame();
+    if (attempt && attempt.finished === undefined && replayStart) replayActions.push(exit ? 3 : action);
     const result = await emulator.step(exit ? 3 : action, capture || live);
     if (capture) {
       clip[clipFrames++ % clipSize] = { pixels: result.pixels, action: actionNames[action] };
@@ -97,6 +101,11 @@ export async function train(emulator, training, options) {
       runTelemetry = startRunTelemetry();
       actionTrace = [];
       observedFrame = 0;
+      replayActions = [];
+      // Snapshot the exact boundary before the first recorded input.
+      // A failed snapshot must never interrupt training.
+      try { replayStart = await emulator.snapshot(); }
+      catch (error) { replayStart = null; console.error("Replay snapshot failed:",error.message); }
       recentPacked.length = 0;
       milestoneFrames = null;
       milestoneAfter = 0;
@@ -141,6 +150,22 @@ export async function train(emulator, training, options) {
           const isMaxout = lastRound.finished && lastRound.score === 9999 &&
             lastRound.extendedValid && Number.isSafeInteger(lastRound.extendedScore);
           const generation = training.generation;
+          if (isNewRecord && replayStart && replayActions.length > 0) {
+            // Two bits per frame; include actual host inputs, not inferred AI decisions.
+            const packed=Buffer.alloc(Math.ceil(replayActions.length/4));
+            for(let i=0;i<replayActions.length;i++) packed[i>>2]|=replayActions[i]<<((i&3)*2);
+            const snapshot=deflateSync(replayStart,{level:6});
+            lastRound.replay={
+              format:"binjgb-savestate-inputs-v1",romBuildId:emulator.buildId,
+              frames:replayActions.length,
+              snapshot:snapshot.toString("base64"),
+              actions:packed.toString("base64"),
+              inputSha256:createHash("sha256").update(packed).digest("hex"),
+              snapshotSha256:createHash("sha256").update(replayStart).digest("hex"),
+              compressedSnapshotBytes:snapshot.length,
+              verified:false,
+            };
+          }
           recordRound(training, lastRound);
           // Preserve the model before encoding/uploading a potentially long recording.
           await options.checkpoint(training, { milestone: lastRound.observed500 > 0 || isMaxout });
@@ -170,6 +195,8 @@ export async function train(emulator, training, options) {
           sampledFrames = 0;
           actionTrace = [];
           observedFrame = 0;
+          replayStart = null;
+          replayActions = [];
           watchdog = 0;
         }
       }
