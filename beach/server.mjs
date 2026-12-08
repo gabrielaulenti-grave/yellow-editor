@@ -72,8 +72,8 @@ let lastFrame = 0;
 let realtimeDeadline = 0;
 let lastEvent;
 let lastArchiveRefresh=0;
-const REMOTE_SAVE_MS=180000;
-const ARCHIVE_REFRESH_MS=600000;
+const REMOTE_SAVE_MS=900000;
+const ARCHIVE_REFRESH_MS=1800000;
 let streamedBytes=0, streamedEvents=0, lastStreamReport=Date.now();
 let stopping = false;
 
@@ -481,24 +481,26 @@ try {
       await saveTraining(checkpoint, emulator.id, value);
       if (!remoteConfigured()) return;
       const mustArchive = value.pendingGenerations?.length > 0;
-      if (!mustArchive && !context.milestone && lastRemoteSave !== 0 && Date.now() - lastRemoteSave < REMOTE_SAVE_MS) return;
+      const due = lastRemoteSave === 0 || Date.now() - lastRemoteSave >= REMOTE_SAVE_MS;
+      if (!mustArchive && !context.milestone && !due) return;
       try {
-        // Save the pending generation queue before attempting archival so
-        // transient database failure never silently loses completed runs.
-        await saveRemote(emulator.id, value);
-        lastRemoteSave = Date.now();
+        // Archive completed generations first. Keep failed entries queued;
+        // generation writes are idempotent and may safely be retried.
         if (mustArchive) {
           for (const entry of [...value.pendingGenerations]) {
             await saveGeneration(emulator.id, entry);
             value.pendingGenerations.shift();
           }
+          await saveTraining(checkpoint, emulator.id, value);
           if(Date.now()-lastArchiveRefresh>=ARCHIVE_REFRESH_MS) {
             archivedGenerations.splice(0, archivedGenerations.length, ...await listGenerations());
             lastArchiveRefresh=Date.now();
           }
-          await saveRemote(emulator.id, value);
-          await saveTraining(checkpoint, emulator.id, value);
           console.log(`Archived generation: ${value.generation - 1}`);
+        }
+        if (context.milestone || due) {
+          await saveRemote(emulator.id, value);
+          lastRemoteSave = Date.now();
         }
       } catch (error) {
         console.error("Durable checkpoint or generation archive failed:", error.message);
