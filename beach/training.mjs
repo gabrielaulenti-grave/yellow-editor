@@ -170,7 +170,7 @@ export async function train(emulator, training, options) {
           if (lastRound.replay) training.bestReplay = { score:lastRound.score, generation, run:training.total+1, replay:lastRound.replay };
           recordRound(training, lastRound);
           // Preserve the model before encoding/uploading a potentially long recording.
-          await options.checkpoint(training, { milestone: !!lastRound.replay || isNewRecord || lastRound.observed500 > 0 || isMaxout });
+          await options.checkpoint(training, { milestone: !!lastRound.replay || isNewRecord || lastRound.observed500 > 0 || (isMaxout && isNewExtendedRecord) });
           if (clipFrames) {
             const start = Math.max(0, clipFrames - clipSize);
             const frames = Array.from({ length: Math.min(clipFrames, clipSize) }, (_, i) => clip[(start + i) % clipSize]);
