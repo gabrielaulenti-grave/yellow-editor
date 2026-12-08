@@ -150,7 +150,8 @@ export async function train(emulator, training, options) {
           const isMaxout = lastRound.finished && lastRound.score === 9999 &&
             lastRound.extendedValid && Number.isSafeInteger(lastRound.extendedScore);
           const generation = training.generation;
-          if (isNewRecord && replayStart && replayActions.length > 0) {
+          const needsReplay = lastRound.finished && (isNewRecord || !training.bestReplay || training.bestReplay.replay?.romBuildId !== emulator.buildId || lastRound.score > training.bestReplay.score);
+          if (needsReplay && replayStart && replayActions.length > 0) {
             // Two bits per frame; include actual host inputs, not inferred AI decisions.
             const packed=Buffer.alloc(Math.ceil(replayActions.length/4));
             for(let i=0;i<replayActions.length;i++) packed[i>>2]|=replayActions[i]<<((i&3)*2);
@@ -166,9 +167,10 @@ export async function train(emulator, training, options) {
               verified:false,
             };
           }
+          if (lastRound.replay) training.bestReplay = { score:lastRound.score, generation, run:training.total+1, replay:lastRound.replay };
           recordRound(training, lastRound);
           // Preserve the model before encoding/uploading a potentially long recording.
-          await options.checkpoint(training, { milestone: isNewRecord || lastRound.observed500 > 0 || isMaxout });
+          await options.checkpoint(training, { milestone: !!lastRound.replay || isNewRecord || lastRound.observed500 > 0 || isMaxout });
           if (clipFrames) {
             const start = Math.max(0, clipFrames - clipSize);
             const frames = Array.from({ length: Math.min(clipFrames, clipSize) }, (_, i) => clip[(start + i) % clipSize]);
