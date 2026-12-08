@@ -95,6 +95,7 @@ el('load').onclick=async()=>{stop();el('load').disabled=true;el('status').textCo
 el('play').onclick=()=>{if(timer){stop();return}if(!frames.length)return;timer=setInterval(()=>{if(i>=frames.length-1){stop();return}i++;draw()},1000/59.7275*5/Number(el('speed').value))};el('restart').onclick=()=>{stop();i=0;draw()};el('step').onclick=()=>{stop();i=Math.min(i+1,frames.length-1);draw()};el('seek').oninput=()=>{stop();i=Number(el('seek').value);draw()};el('speed').onchange=()=>{if(timer){stop();el('play').click()}};
 </script>`;
 async function latestReplay(){
+  if(currentTraining?.bestReplay?.replay?.romBuildId===emulator.buildId)return currentTraining.bestReplay;
   const candidates=(currentTraining?.generationRuns||[]).filter(r=>r.replay).map(r=>({...r,generation:currentTraining.generation}));
   for(const row of [...archivedGenerations].sort((a,b)=>b.generation-a.generation).slice(0,12)){
     const snapshot=await readGeneration(row.generation);
@@ -137,7 +138,7 @@ const server = createServer((req, res) => {
   }
   if(url.pathname==="/replay/local")return res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}).end(localReplayPage);
   if(url.pathname==="/api/replay/evidence"){
-    void (async()=>{try{const record=await latestReplay();if(!record)return res.writeHead(404).end("No champion recording yet");if(record.replay.romBuildId!==emulator.buildId)return res.writeHead(409).end("Champion uses a different ROM build");res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(JSON.stringify({...record,romSha256:JSON.parse(playerSymbols).sha256,emulatorVersion:"8abd0d38d5bf109d7c280b27d815a8b53168adde"}));}catch(error){console.error(error.message);res.writeHead(503).end("Evidence unavailable")}})();return;
+    void (async()=>{try{const record=await latestReplay();if(!record)return res.writeHead(404).end("No replay recorded yet; waiting for the next completed course");if(record.replay.romBuildId!==emulator.buildId)return res.writeHead(409).end("Champion uses a different ROM build");res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(JSON.stringify({...record,romSha256:JSON.parse(playerSymbols).sha256,emulatorVersion:"8abd0d38d5bf109d7c280b27d815a8b53168adde"}));}catch(error){console.error(error.message);res.writeHead(503).end("Evidence unavailable")}})();return;
   }
   if(url.pathname==="/replay")return res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}).end(replayPage);
   if(url.pathname==="/api/replay/latest"){
@@ -145,7 +146,7 @@ const server = createServer((req, res) => {
     replayBusy=true;
     void (async()=>{try{
       const record=await latestReplay();
-      if(!record)return res.writeHead(404).end("No champion replay found yet");
+      if(!record)return res.writeHead(404).end("No replay recorded yet; waiting for the next completed course");
       const replay=await reconstructReplay(record);
       res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(JSON.stringify(replay));
     }catch(error){console.error("Replay failed:",error.message);res.writeHead(503).end("Replay verification failed");}finally{replayBusy=false}})();
