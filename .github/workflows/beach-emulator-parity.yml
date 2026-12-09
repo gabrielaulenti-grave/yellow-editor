@@ -1,0 +1,24 @@
+name: Beach emulator parity
+on:
+  push:
+    branches: [beach-persistence-recovery]
+    paths:
+      - 'beach/native/**'
+      - 'beach/browser/**'
+      - 'beach/verify-wasm-replay.mjs'
+      - 'beach/Dockerfile'
+      - '.github/workflows/beach-emulator-parity.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify trainer privately
+        run: docker build -f beach/Dockerfile -t beach-parity .
+      - name: Remove local test image
+        if: always()
+        run: docker image rm beach-parity || true
