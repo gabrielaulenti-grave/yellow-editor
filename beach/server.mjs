@@ -140,19 +140,8 @@ const server = createServer((req, res) => {
   if(url.pathname==="/api/replay/evidence"){
     void (async()=>{try{const record=await latestReplay();if(!record)return res.writeHead(404).end("No replay recorded yet; waiting for the next completed course");if(record.replay.romBuildId!==emulator.buildId)return res.writeHead(409).end("Champion uses a different ROM build");res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(JSON.stringify({...record,romSha256:JSON.parse(playerSymbols).sha256,emulatorVersion:"8abd0d38d5bf109d7c280b27d815a8b53168adde"}));}catch(error){console.error(error.message);res.writeHead(503).end("Evidence unavailable")}})();return;
   }
-  if(url.pathname==="/replay")return res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}).end(replayPage);
+  if(url.pathname==="/replay")return res.writeHead(302,{Location:"/replay/local","Cache-Control":"no-store"}).end();
   if(url.pathname==="/api/replay/latest")return res.writeHead(410,{"Content-Type":"text/plain"}).end("Use the local replay player at /replay/local.");
-  if(url.pathname==="/api/replay/latest-disabled"){
-    if(replayBusy)return res.writeHead(429).end("Replay already being reconstructed");
-    replayBusy=true;
-    void (async()=>{try{
-      const record=await latestReplay();
-      if(!record)return res.writeHead(404).end("No replay recorded yet; waiting for the next completed course");
-      const replay=await reconstructReplay(record);
-      res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(JSON.stringify(replay));
-    }catch(error){console.error("Replay failed:",error.message);res.writeHead(503).end("Replay verification failed");}finally{replayBusy=false}})();
-    return;
-  }
   if (url.pathname === "/api/live") {
     const headers = viewerHeaders(req);
     if (!headers) {
