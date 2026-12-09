@@ -141,7 +141,8 @@ const server = createServer((req, res) => {
     void (async()=>{try{const record=await latestReplay();if(!record)return res.writeHead(404).end("No replay recorded yet; waiting for the next completed course");if(record.replay.romBuildId!==emulator.buildId)return res.writeHead(409).end("Champion uses a different ROM build");res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(JSON.stringify({...record,romSha256:JSON.parse(playerSymbols).sha256,emulatorVersion:"8abd0d38d5bf109d7c280b27d815a8b53168adde"}));}catch(error){console.error(error.message);res.writeHead(503).end("Evidence unavailable")}})();return;
   }
   if(url.pathname==="/replay")return res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}).end(replayPage);
-  if(url.pathname==="/api/replay/latest"){
+  if(url.pathname==="/api/replay/latest")return res.writeHead(410,{"Content-Type":"text/plain"}).end("Use the local replay player at /replay/local.");
+  if(url.pathname==="/api/replay/latest-disabled"){
     if(replayBusy)return res.writeHead(429).end("Replay already being reconstructed");
     replayBusy=true;
     void (async()=>{try{
@@ -483,27 +484,35 @@ try {
       const mustArchive = value.pendingGenerations?.length > 0;
       const due = lastRemoteSave === 0 || Date.now() - lastRemoteSave >= REMOTE_SAVE_MS;
       if (!mustArchive && !context.milestone && !due) return;
-      try {
-        // Archive completed generations first. Keep failed entries queued;
-        // generation writes are idempotent and may safely be retried.
-        if (mustArchive) {
-          for (const entry of [...value.pendingGenerations]) {
-            await saveGeneration(emulator.id, entry);
-            value.pendingGenerations.shift();
-          }
-          await saveTraining(checkpoint, emulator.id, value);
-          if(Date.now()-lastArchiveRefresh>=ARCHIVE_REFRESH_MS) {
-            archivedGenerations.splice(0, archivedGenerations.length, ...await listGenerations());
-            lastArchiveRefresh=Date.now();
-          }
-          console.log(`Archived generation: ${value.generation - 1}`);
-        }
-        if (context.milestone || due) {
-          await saveRemote(emulator.id, value);
+      // Freeze training at a safe boundary during a persistence outage.
+      // No additional rounds or growing queue while the current commit is unacknowledged.
+      let delay = 60_000;
+      while(!controller.signal.aborted) {
+        try {
+          const committed = await saveRemote(emulator.id,value);
           lastRemoteSave = Date.now();
+          await saveTraining(checkpoint,emulator.id,value);
+          if(committed?.generationCount)console.log("Archived generations:",committed.generationCount);
+          break;
+        } catch(error) {
+          console.error("Persistence paused:",error.message);
+          if(/HTTP 4(?!08|25|29)\\d\\d|permanent rejection|safe limit|Invalid generation|integrity mismatch|Reference build mismatch/.test(error.message)) {
+            // Validation errors require operator attention; never resend them.
+            while(!controller.signal.aborted)await new Promise(resolve=>setTimeout(resolve,30000));
+            return;
+          }
+          const until=Date.now()+delay;
+          while(!controller.signal.aborted&&Date.now()<until)
+            await new Promise(resolve=>setTimeout(resolve,Math.min(1000,until-Date.now())));
+          delay=Math.min(3600000,delay*2);
         }
-      } catch (error) {
-        console.error("Durable checkpoint or generation archive failed:", error.message);
+      }
+      if(controller.signal.aborted)return;
+      if(mustArchive && Date.now()-lastArchiveRefresh>=ARCHIVE_REFRESH_MS) {
+        try {
+          archivedGenerations.splice(0,archivedGenerations.length,...await listGenerations());
+          lastArchiveRefresh=Date.now();
+        } catch(error) {console.error("Archive index refresh failed:",error.message);}
       }
     },
     saveClip: saveClips,
