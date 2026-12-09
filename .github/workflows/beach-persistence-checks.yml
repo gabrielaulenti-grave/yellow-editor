@@ -1,0 +1,37 @@
+name: Beach persistence checks
+on:
+  push:
+    branches: [beach-persistence-recovery]
+    paths: ['beach/**', '.github/workflows/beach-persistence-checks.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  persistence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: beach_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d beach_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Regression tests
+        run: |
+          node --test beach/replay-codec.test.mjs beach/rpc-guard.test.mjs beach/persistence-v2.test.mjs beach/highscores.test.mjs beach/telemetry.test.mjs beach/milestones.test.mjs public/beach/play-stats.test.mjs
+          node --check beach/server.mjs
+          node --check beach/training.mjs
+          node --check beach/remote-checkpoint.mjs
+      - name: Transactional persistence fixture
+        env:
+          PGPASSWORD: fixture-only
+        run: psql -h localhost -U postgres -d beach_test -v ON_ERROR_STOP=1 -f beach/persistence-v2.test.sql
