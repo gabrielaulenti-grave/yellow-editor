@@ -1,6 +1,8 @@
 // Server-only checkpoint adapter using a scoped RPC token and a publishable API key.
 // Never embed BEACH_CHECKPOINT_TOKEN in browser code or in a public source file.
 import { createRpcGuard } from "./rpc-guard.mjs";
+import { prepareCommit, loadReference, expandEvidence } from "./persistence-v2.mjs";
+let reference, evidenceRuns = new Set();
 const guard = createRpcGuard();
 const base = process.env.BEACH_SUPABASE_URL;
 const publishableKey = process.env.BEACH_SUPABASE_PUBLISHABLE_KEY;
@@ -60,16 +62,31 @@ export function remoteConfigured() { return Boolean(root); }
 export async function restoreRemote(romId) {
   if (!root) return null;
   const record = await rpc("beach_load", {});
-  return record == null ? null : validRecord(record, romId);
+  if(record==null)throw Error("Recovery branch requires an existing remote checkpoint");
+  const training=validRecord(record,romId);
+  if(!Array.isArray(record.evidence_runs)||!record.reference)throw Error("Persistence v2 migration or reference missing; refusing to train");
+  reference=loadReference(record.reference);
+  evidenceRuns=new Set(record.evidence_runs);
+  const best=expandEvidence(record.best_evidence,reference);
+  if(best && (!training.bestReplay?.replay || best.score>=training.bestReplay.score))training.bestReplay=best;
+  return training;
 }
 export async function saveRemote(romId, training) {
   if (!root) return;
-  await rpc("beach_save", {
+  if(!reference)throw Error("Replay reference not initialized");
+  const commit=prepareCommit(training,reference,evidenceRuns);
+  const result=await rpc("beach_save", {
     p_rom_id: romId,
     p_version: 1,
     p_total: training.total,
-    p_training: training,
+    p_training: commit.payload,
   });
+  if(result!==true)throw Error("Database did not acknowledge commit");
+  for(const id of commit.evidenceRuns)evidenceRuns.add(id);
+  // Only clear acknowledged entries. Caller is paused while persistence runs.
+  training.pendingGenerations.splice(0,commit.generationCount);
+  if(training.pendingReplays)training.pendingReplays=[];
+  return commit;
 }
 
 export async function listArchivedRuns() {
