@@ -46,8 +46,8 @@ COPY --from=emulator-build /app/beach/.build ./beach/.build
 COPY --from=rom-build /build/pokeyellow/pokeyellow.gbc.gz /rom/pokeyellow.gbc.gz
 COPY --from=rom-build /build/pokeyellow/pokeyellow.sym.gz /rom/pokeyellow.sym.gz
 COPY --from=rom-build /build/pokeyellow-landing-telemetry-disassembly.zip ./public/beach/pokeyellow-landing-telemetry-disassembly.zip
-COPY beach/server.mjs beach/emulator.mjs beach/training.mjs beach/learner.mjs beach/remote-checkpoint.mjs beach/rpc-guard.mjs beach/rpc-guard.test.mjs beach/replay-codec.mjs beach/replay-codec.test.mjs beach/video.mjs beach/landing-predictor.mjs beach/telemetry.mjs beach/highscores.test.mjs beach/telemetry.test.mjs beach/milestones.test.mjs beach/replay-experiment.mjs beach/verify-record-replay.mjs ./beach/
-RUN node --test beach/rpc-guard.test.mjs beach/replay-codec.test.mjs beach/highscores.test.mjs beach/telemetry.test.mjs beach/milestones.test.mjs \
+COPY beach/server.mjs beach/emulator.mjs beach/training.mjs beach/learner.mjs beach/remote-checkpoint.mjs beach/rpc-guard.mjs beach/rpc-guard.test.mjs beach/replay-codec.mjs beach/replay-codec.test.mjs beach/persistence-v2.mjs beach/persistence-v2.test.mjs beach/video.mjs beach/landing-predictor.mjs beach/telemetry.mjs beach/highscores.test.mjs beach/telemetry.test.mjs beach/milestones.test.mjs beach/replay-experiment.mjs beach/verify-record-replay.mjs ./beach/
+RUN node --test beach/persistence-v2.test.mjs beach/rpc-guard.test.mjs beach/replay-codec.test.mjs beach/highscores.test.mjs beach/telemetry.test.mjs beach/milestones.test.mjs \
     && gzip -dc /rom/pokeyellow.gbc.gz > /tmp/replay-test.gbc \
     && gzip -dc /rom/pokeyellow.sym.gz > /tmp/replay-test.sym \
     && node beach/replay-experiment.mjs beach/.build/beach-emulator /tmp/replay-test.gbc /tmp/replay-test.sym \
