@@ -25,6 +25,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Install video test dependency
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Regression tests
         run: |
           node --test beach/replay-codec.test.mjs beach/rpc-guard.test.mjs beach/persistence-v2.test.mjs beach/highscores.test.mjs beach/telemetry.test.mjs beach/milestones.test.mjs public/beach/play-stats.test.mjs
