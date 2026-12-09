@@ -3,13 +3,27 @@
 -- Legacy writes remain supported until the v2 client has been deployed.
 create or replace function public.beach_load(p_token text)
 returns jsonb language plpgsql security definer set search_path to '' as $$
-declare saved jsonb; rid text;
+declare saved jsonb; rid text; remaining jsonb;
 begin
   if p_token is null or not exists(select 1 from beach_private.config where id and token=p_token)
   then raise exception 'Forbidden' using errcode='28000'; end if;
   select rom_id,jsonb_build_object('version',version,'rom_id',rom_id,'training',training)
     into rid,saved from public.beach_checkpoints where id='main';
   if saved is null then return null; end if;
+  -- Reconcile the recovery backlog without re-transmitting it. Drop a pending
+  -- entry from the returned checkpoint only when both telemetry and all
+  -- embedded original evidence already match durable rows exactly.
+  select coalesce(jsonb_agg(e order by ord),'[]'::jsonb) into remaining
+  from jsonb_array_elements(coalesce(saved->'training'->'pendingGenerations','[]'::jsonb)) with ordinality as q(e,ord)
+  where not (
+    exists(select 1 from public.beach_generations g where g.rom_id=rid
+      and g.generation=(e->>'generation')::integer and g.summary=e->'summary'
+      and g.runs=(select jsonb_agg(r-'replay' order by n) from jsonb_array_elements(e->'runs') with ordinality as x(r,n)))
+    and not exists(select 1 from jsonb_array_elements(e->'runs') r where r ? 'replay'
+      and not exists(select 1 from beach_private.replay_evidence v where v.rom_id=rid and v.run=(r->>'run')::bigint
+        and v.generation=(e->>'generation')::integer and v.record=r))
+  );
+  saved:=jsonb_set(saved,'{training,pendingGenerations}',remaining);
   return saved || jsonb_build_object(
     'reference',(select record||jsonb_build_object('generation',generation,'run',run,'score',score)
       from beach_private.replay_evidence where rom_id=rid and record->'replay'->>'format'='binjgb-savestate-inputs-v1' order by run limit 1),
