@@ -1,5 +1,7 @@
 // Server-only checkpoint adapter using a scoped RPC token and a publishable API key.
 // Never embed BEACH_CHECKPOINT_TOKEN in browser code or in a public source file.
+import { createRpcGuard } from "./rpc-guard.mjs";
+const guard = createRpcGuard();
 const base = process.env.BEACH_SUPABASE_URL;
 const publishableKey = process.env.BEACH_SUPABASE_PUBLISHABLE_KEY;
 const token = process.env.BEACH_CHECKPOINT_TOKEN;
@@ -34,20 +36,25 @@ function trackTransfer(name, sent, received) {
 }
 async function rpc(name, body) {
   const payload=JSON.stringify({ p_token: token, ...body });
-  const response = await fetch(new URL(name, root), {
-    method: "POST",
-    headers: {
-      apikey: publishableKey,
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
-    body: payload,
-    signal: AbortSignal.timeout(12000),
-  });
-  if (!response.ok) throw new Error(`Remote checkpoint ${name} failed (HTTP ${response.status})`);
-  const result=await response.text();
-  trackTransfer(name,Buffer.byteLength(payload),Buffer.byteLength(result));
-  return JSON.parse(result);
+  const sent=Buffer.byteLength(payload);
+  guard.reserve(name,sent);
+  let response, result;
+  try {
+    response = await fetch(new URL(name, root), {
+      method:"POST", headers:{apikey:publishableKey,"Content-Type":"application/json",Accept:"application/json"},
+      body:payload,signal:AbortSignal.timeout(12000),
+    });
+    result=await response.text();
+    trackTransfer(name,sent,Buffer.byteLength(result));
+    if(!response.ok)throw new Error("Remote checkpoint "+name+" failed (HTTP "+response.status+")");
+    const value=JSON.parse(result);
+    guard.success(name);
+    return value;
+  } catch(error) {
+    if(result===undefined)trackTransfer(name,sent,0);
+    guard.failure(name,response?.status);
+    throw error;
+  }
 }
 export function remoteConfigured() { return Boolean(root); }
 export async function restoreRemote(romId) {
