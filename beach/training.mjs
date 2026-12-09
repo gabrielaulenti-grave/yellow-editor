@@ -167,8 +167,15 @@ export async function train(emulator, training, options) {
               verified:false,
             };
           }
-          if (lastRound.replay) training.bestReplay = { score:lastRound.score, generation, run:training.total+1, replay:lastRound.replay };
-          recordRound(training, lastRound);
+          if (lastRound.replay) {
+            const evidence={score:lastRound.score,generation,run:training.total+1,replay:lastRound.replay};
+            training.bestReplay=evidence;
+            (training.pendingReplays ||= []).push(evidence);
+          }
+          // Fitness and generation telemetry never need embedded emulator bytes.
+          // Keep replay evidence separately until the transaction is acknowledged.
+          const {replay:recording,...roundTelemetry}=lastRound;
+          recordRound(training, roundTelemetry);
           // Preserve the model before encoding/uploading a potentially long recording.
           await options.checkpoint(training, { milestone: !!lastRound.replay || isNewRecord || lastRound.observed500 > 0 || (isMaxout && isNewExtendedRecord) });
           if (clipFrames) {
