@@ -46,7 +46,7 @@ COPY --from=emulator-build /app/beach/.build ./beach/.build
 COPY --from=rom-build /build/pokeyellow/pokeyellow.gbc.gz /rom/pokeyellow.gbc.gz
 COPY --from=rom-build /build/pokeyellow/pokeyellow.sym.gz /rom/pokeyellow.sym.gz
 COPY --from=rom-build /build/pokeyellow-landing-telemetry-disassembly.zip ./public/beach/pokeyellow-landing-telemetry-disassembly.zip
-COPY beach/server.mjs beach/emulator.mjs beach/training.mjs beach/learner.mjs beach/remote-checkpoint.mjs beach/rpc-guard.mjs beach/rpc-guard.test.mjs beach/replay-codec.mjs beach/replay-codec.test.mjs beach/persistence-v2.mjs beach/persistence-v2.test.mjs beach/video.mjs beach/landing-predictor.mjs beach/telemetry.mjs beach/highscores.test.mjs beach/telemetry.test.mjs beach/milestones.test.mjs beach/replay-experiment.mjs beach/verify-record-replay.mjs ./beach/
+COPY beach/server.mjs beach/emulator.mjs beach/training.mjs beach/learner.mjs beach/remote-checkpoint.mjs beach/rpc-guard.mjs beach/rpc-guard.test.mjs beach/replay-codec.mjs beach/replay-codec.test.mjs beach/persistence-v2.mjs beach/persistence-v2.test.mjs beach/video.mjs beach/landing-predictor.mjs beach/telemetry.mjs beach/highscores.test.mjs beach/telemetry.test.mjs beach/milestones.test.mjs beach/replay-experiment.mjs beach/verify-record-replay.mjs beach/verify-wasm-replay.mjs ./beach/
 RUN node --test beach/persistence-v2.test.mjs beach/rpc-guard.test.mjs beach/replay-codec.test.mjs beach/highscores.test.mjs beach/telemetry.test.mjs beach/milestones.test.mjs \
     && gzip -dc /rom/pokeyellow.gbc.gz > /tmp/replay-test.gbc \
     && gzip -dc /rom/pokeyellow.sym.gz > /tmp/replay-test.sym \
@@ -63,6 +63,10 @@ RUN node --check beach/server.mjs && node --check beach/training.mjs \
     && node --check public/beach/viewer.js \
     && node --check public/beach/play-app.mjs \
     && node --test public/beach/play-stats.test.mjs
+RUN gzip -dc /rom/pokeyellow.gbc.gz > /tmp/wasm-test.gbc \
+    && gzip -dc /rom/pokeyellow.sym.gz > /tmp/wasm-test.sym \
+    && node beach/verify-wasm-replay.mjs beach/.build/beach-emulator /tmp/wasm-test.gbc /tmp/wasm-test.sym public/beach/binjgb.js public/beach/binjgb.wasm \
+    && rm /tmp/wasm-test.gbc /tmp/wasm-test.sym
 RUN mkdir /data && chown node:node /data
 ENV HOST=0.0.0.0 PORT=8787 BEACH_DATA=/data BEACH_ROM=/tmp/pokeyellow.gbc BEACH_SYMBOLS=/tmp/pokeyellow.sym
 USER node
