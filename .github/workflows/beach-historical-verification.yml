@@ -1,0 +1,32 @@
+name: Beach historical replay verification
+on:
+  push:
+    branches: [beach-persistence-recovery]
+    paths: ['.github/workflows/beach-historical-verification.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BEACH_SUPABASE_URL: ${{ secrets.BEACH_SUPABASE_URL }}
+      BEACH_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.BEACH_SUPABASE_PUBLISHABLE_KEY }}
+      BEACH_CHECKPOINT_TOKEN: ${{ secrets.BEACH_CHECKPOINT_TOKEN }}
+    steps:
+      - name: Require existing server credentials
+        run: |
+          if [ -z "$BEACH_SUPABASE_URL" ] || [ -z "$BEACH_SUPABASE_PUBLISHABLE_KEY" ] || [ -z "$BEACH_CHECKPOINT_TOKEN" ]; then
+            echo "::error::Historical verification needs existing server-only credentials configured as repository secrets. No credentials or evidence were fetched."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - name: Build private verification image
+        run: docker build -f beach/Dockerfile -t beach-history .
+      - name: Verify six protected records without artifacts
+        run: |
+          docker run --rm --env BEACH_SUPABASE_URL --env BEACH_SUPABASE_PUBLISHABLE_KEY --env BEACH_CHECKPOINT_TOKEN beach-history sh -ec 'gzip -dc /rom/pokeyellow.gbc.gz > /tmp/verify.gbc && gzip -dc /rom/pokeyellow.sym.gz > /tmp/verify.sym && node beach/verify-recovered-replays.mjs beach/.build/beach-emulator /tmp/verify.gbc /tmp/verify.sym public/beach/binjgb.js public/beach/binjgb.wasm'
+      - name: Clean up local image
+        if: always()
+        run: docker image rm beach-history || true
