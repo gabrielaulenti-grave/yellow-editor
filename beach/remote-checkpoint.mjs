@@ -1,9 +1,11 @@
 // Server-only checkpoint adapter using a scoped RPC token and a publishable API key.
 // Never embed BEACH_CHECKPOINT_TOKEN in browser code or in a public source file.
 import { createRpcGuard } from "./rpc-guard.mjs";
+import { createDurableBudget } from "./durable-budget.mjs";
 import { prepareCommit, loadReference, expandEvidence } from "./persistence-v2.mjs";
 let reference, evidenceRuns = new Set();
 const guard = createRpcGuard();
+const budget = createDurableBudget({lease: bytes => rpc("beach_budget_lease",{p_bytes:bytes})});
 const base = process.env.BEACH_SUPABASE_URL;
 const publishableKey = process.env.BEACH_SUPABASE_PUBLISHABLE_KEY;
 const token = process.env.BEACH_CHECKPOINT_TOKEN;
@@ -40,6 +42,7 @@ async function rpc(name, body) {
   const payload=JSON.stringify({ p_token: token, ...body });
   const sent=Buffer.byteLength(payload);
   guard.reserve(name,sent);
+  if(name!=="beach_budget_lease")await budget.reserve(sent);
   let response, result;
   try {
     response = await fetch(new URL(name, root), {
