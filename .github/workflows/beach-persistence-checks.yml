@@ -29,11 +29,11 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Regression tests
         run: |
-          node --test beach/replay-codec.test.mjs beach/rpc-guard.test.mjs beach/persistence-v2.test.mjs beach/highscores.test.mjs beach/telemetry.test.mjs beach/milestones.test.mjs public/beach/play-stats.test.mjs
+          node --test beach/durable-budget.test.mjs beach/replay-codec.test.mjs beach/rpc-guard.test.mjs beach/persistence-v2.test.mjs beach/highscores.test.mjs beach/telemetry.test.mjs beach/milestones.test.mjs public/beach/play-stats.test.mjs
           node --check beach/server.mjs
           node --check beach/training.mjs
           node --check beach/remote-checkpoint.mjs
       - name: Transactional persistence fixture
         env:
           PGPASSWORD: fixture-only
-        run: psql -h localhost -U postgres -d beach_test -v ON_ERROR_STOP=1 -f beach/persistence-v2.test.sql
+        run: psql -h localhost -U postgres -d beach_test -v ON_ERROR_STOP=1 -f beach/persistence-v2.test.sql -f beach/durable-budget.test.sql
